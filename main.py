@@ -1,5 +1,6 @@
 import csv
 import io
+import json
 import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -305,20 +306,32 @@ def get_latest_register_snapshots(
     }
 
 
-BOX_CONFIG_STATE: list[tuple[str, int, str, int]] = [
-    ("房间1水压(bar)", 1, "reg_01", 1),
-    ("房间1流量(L/min)", 1, "reg_07", 2),
-    ("房间1电压(V)", 1, "reg_08", 2),
-    ("房间2水压(bar)", 2, "reg_01", 1),
-    ("房间2流量(L/min)", 2, "reg_07", 2),
-    ("房间2电压(V)", 2, "reg_08", 2),
-    ("房间3水压(bar)", 160, "reg_01", 1),
-    ("模块1距上次通讯时间(s)", 1, "reg_00", 0),
-    ("模块2距上次通讯时间(s)", 2, "reg_00", 0),
-    ("模块1电池电量(%)", 1, "reg_09", 1),
-    ("模块2电池电量(%)", 2, "reg_09", 1),
-    ("模块3电池电量(%)", 160, "reg_09", 1),
-]
+def _box_config_json_path() -> Path:
+    base = Path(__file__).resolve().parent / "static" / "config"
+    p = base / "box_config.json"
+    if p.is_file():
+        return p
+    return base / "box_config.example.json"
+
+
+def _load_box_config_state() -> list[tuple[str, int, str, int]]:
+    """与 static/config/box_config.json 中 box_config_state 一致（CSV 导出列）。"""
+    path = _box_config_json_path()
+    if not path.is_file():
+        raise RuntimeError(
+            f"缺少 box 配置: 请复制 static/config/box_config.example.json 为 box_config.json"
+        )
+    data = json.loads(path.read_text(encoding="utf-8"))
+    rows = data.get("box_config_state") or []
+    out: list[tuple[str, int, str, int]] = []
+    for r in rows:
+        if len(r) != 4:
+            raise ValueError(f"box_config_state 每项须为 4 个元素: {r!r}")
+        out.append((str(r[0]), int(r[1]), str(r[2]), int(r[3])))
+    return out
+
+
+BOX_CONFIG_STATE: list[tuple[str, int, str, int]] = _load_box_config_state()
 
 
 def _format_state_cell(raw: int | None, decimal_places: int) -> str:

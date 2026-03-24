@@ -81,34 +81,25 @@
             }
         }
 
-        // 配置表：[data-section 名, 类型, 显示名, module_id, 寄存器, 小数位数?]
-        // 小数位数：0=整数，1=一位小数，2=两位小数；仅 state 需要，control 可省略
-        const BOX_CONFIG = [
-            ["水路数据", "state", "房间1水压(bar)", 1, "reg_01", 1],
-            ["水路数据", "state", "房间1流量(L/min)", 1, "reg_07", 2],
-            ["水路数据", "state", "房间1电压(V)", 1, "reg_08", 2],
-            ["水路数据", "state", "房间2水压(bar)", 2, "reg_01", 1],
-            ["水路数据", "state", "房间2流量(L/min)", 2, "reg_07", 2],
-            ["水路数据", "state", "房间2电压(V)", 2, "reg_08", 2],
-            ["水路数据", "state", "房间3水压(bar)", 160, "reg_01", 1],
+        // 配置来自 static/config/box_config.json；缺失时用 box_config.example.json
+        // box_config：[data-section 名, 类型, 显示名, module_id, 寄存器, 小数位数?]
+        // alert_rules：configIdx 对应 BOX_CONFIG 索引，lt/gt/eq/lte/gte 为阈值，msg 为提示文字
+        async function loadBoxConfig() {
+            const tryFetch = async (name) => {
+                const r = await fetch('config/' + name, { credentials: 'same-origin' });
+                if (!r.ok) return null;
+                return r.json();
+            };
+            let data = await tryFetch('box_config.json');
+            if (!data) data = await tryFetch('box_config.example.json');
+            if (!data || !Array.isArray(data.box_config) || !Array.isArray(data.alert_rules)) {
+                throw new Error('box 配置无效或缺失');
+            }
+            return { boxConfig: data.box_config, alertRules: data.alert_rules };
+        }
 
-            ["气路数据", "state", "模块1距上次通讯时间(s)", 1, "reg_00", 0],
-            ["气路数据", "state", "模块2距上次通讯时间(s)", 2, "reg_00", 0],
-
-            ["空气数据", "state", "模块1电池电量(%)", 1, "reg_09", 1],
-            ["空气数据", "state", "模块2电池电量(%)", 2, "reg_09", 1],
-            ["空气数据", "state", "模块3电池电量(%)", 160, "reg_09", 1],
-
-            ["控制模块", "control", "房间1设备开关", 1, "reg_0a"],
-            ["控制模块", "control", "房间2设备开关", 2, "reg_0a"],
-            ["控制模块", "control", "房间3设备开关", 160, "reg_0a"],
-        ];
-
-        // 告警规则：configIdx 对应 BOX_CONFIG 索引，lt/gt/eq/lte/gte 为阈值，msg 为提示文字
-        const ALERT_RULES = [
-            { configIdx: 0, lt: 5, msg: '房间1水压过低' },
-            { configIdx: 3, lt: 5, msg: '房间2水压过低' },
-        ];
+        let BOX_CONFIG = [];
+        let ALERT_RULES = [];
 
         function parseBoxRow(row) {
             return {
@@ -355,6 +346,15 @@
 
         (async function init() {
             if (!(await ensureLoggedIn())) return;
+            try {
+                const cfg = await loadBoxConfig();
+                BOX_CONFIG = cfg.boxConfig;
+                ALERT_RULES = cfg.alertRules;
+            } catch (e) {
+                console.error('加载 box 配置失败:', e);
+                alert('页面配置加载失败：请将 static/config/box_config.example.json 复制为 box_config.json 并检查格式。');
+                return;
+            }
             renderBoxes();
             fetchAll();
             setInterval(fetchAll, 30000);
