@@ -1,0 +1,25 @@
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+app = FastAPI()
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://127.0.0.1:8080"],  # 或 ["*"] 允许所有
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+
+@app.get("/hello")
+def read_hello():
+    return {"message": "Hello FastAPI"}
+
+@app.get("/add")
+def add(a: int, b: int):
+    result = a + b
+    return {
+        "a": a,
+        "b": b,
+        "result": result
+    }
+    

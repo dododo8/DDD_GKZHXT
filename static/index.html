@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>多迈笛康感控智慧系统</title>
+    <link rel="icon" href="favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="style_2.css">
+</head>
+
+<body>
+    <header class="page-header-toolbar">
+        <div class="page-header-spacer" aria-hidden="true"></div>
+        <div class="page-header-brand">
+            <h1 class="page-title">XX医院口腔科</h1>
+            <p class="page-subtitle">多迈笛康感控智慧系统</p>
+        </div>
+        <div class="page-header-actions">
+            <button type="button" id="btn-logout" class="btn-logout">退出登录</button>
+        </div>
+    </header>
+
+    <!-- 状态数据 -->
+    <section class="main-block" data-section="状态数据">
+        <h1>状态数据(<span id="recorded-at">--</span>)</h1>
+        <section data-section="水路数据">
+            <h1>水路数据</h1>
+            <div class="container"></div>
+        </section>
+        <section data-section="气路数据">
+            <h1>气路数据</h1>
+            <div class="container"></div>
+        </section>
+        <section data-section="空气数据">
+            <h1>空气数据</h1>
+            <div class="container"></div>
+        </section>
+    </section>
+
+    <!-- 控制模块 -->
+    <section class="main-block main-block--controls" data-section="控制模块">
+        <h1>控制模块</h1>
+        <div class="container"></div>
+    </section>
+
+    <!-- 告警提示 -->
+    <section class="main-block" data-section="告警提示">
+        <h1>告警提示</h1>
+        <p id="alert-text" class="alert-text"></p>
+    </section>
+
+    <footer class="page-footer">
+        <a class="page-footer-link" href="yuebao">查看月度报告</a>
+    </footer>
+
+    <script>
+        const API_BASE = 'api';
+        const REG_URL = '/register-snapshots/latest';
+        const CTRL_URL = '/control-registers';
+
+        async function apiFetch(url, options) {
+            const res = await fetch(url, Object.assign({}, options || {}, { credentials: 'include' }));
+            if (res.status === 401) {
+                window.location.href = 'login?next=' + encodeURIComponent(location.pathname + location.search);
+                throw new Error('未登录');
+            }
+            return res;
+        }
+
+        async function ensureLoggedIn() {
+            try {
+                const res = await fetch(API_BASE + '/auth/me', { credentials: 'include' });
+                if (!res.ok) {
+                    window.location.href = 'login?next=' + encodeURIComponent(location.pathname + location.search);
+                    return false;
+                }
+                return true;
+            } catch (e) {
+                window.location.href = 'login?next=' + encodeURIComponent(location.pathname + location.search);
+                return false;
+            }
+        }
+
+        // 配置表：[data-section 名, 类型, 显示名, module_id, 寄存器, 小数位数?]
+        // 小数位数：0=整数，1=一位小数，2=两位小数；仅 state 需要，control 可省略
+        const BOX_CONFIG = [
+            ["水路数据", "state", "房间1水压(bar)", 1, "reg_01", 1],
+            ["水路数据", "state", "房间1流量(L/min)", 1, "reg_07", 2],
+            ["水路数据", "state", "房间1电压(V)", 1, "reg_08", 2],
+            ["水路数据", "state", "房间2水压(bar)", 2, "reg_01", 1],
+            ["水路数据", "state", "房间2流量(L/min)", 2, "reg_07", 2],
+            ["水路数据", "state", "房间2电压(V)", 2, "reg_08", 2],
+            ["水路数据", "state", "房间3水压(bar)", 160, "reg_01", 1],
+
+            ["气路数据", "state", "模块1距上次通讯时间(s)", 1, "reg_00", 0],
+            ["气路数据", "state", "模块2距上次通讯时间(s)", 2, "reg_00", 0],
+
+            ["空气数据", "state", "模块1电池电量(%)", 1, "reg_09", 1],
+            ["空气数据", "state", "模块2电池电量(%)", 2, "reg_09", 1],
+            ["空气数据", "state", "模块3电池电量(%)", 160, "reg_09", 1],
+
+            ["控制模块", "control", "房间1设备开关", 1, "reg_0a"],
+            ["控制模块", "control", "房间2设备开关", 2, "reg_0a"],
+            ["控制模块", "control", "房间3设备开关", 160, "reg_0a"],
+        ];
+
+        // 告警规则：configIdx 对应 BOX_CONFIG 索引，lt/gt/eq/lte/gte 为阈值，msg 为提示文字
+        const ALERT_RULES = [
+            { configIdx: 0, lt: 5, msg: '房间1水压过低' },
+            { configIdx: 3, lt: 5, msg: '房间2水压过低' },
+        ];
+
+        function parseBoxRow(row) {
+            return {
+                type: row[1],
+                displayName: row[2],
+                moduleId: row[3],
+                regKey: row[4],
+                decimalPlaces: row[5]
+            };
+        }
+
+        function getSectionContainer(sectionName) {
+            return document.querySelector(`[data-section="${sectionName}"] .container`);
+        }
+
+        function createStateBox(index, displayName, moduleId, regKey) {
+            const box = document.createElement('div');
+            box.className = 'box';
+            box.dataset.moduleId = moduleId;
+            box.dataset.regKey = regKey;
+            box.dataset.type = 'state';
+            box.innerHTML = `
+                <h2><span id="ns-${index}">${displayName}</span></h2>
+                <p><span id="ss-${index}">-</span></p>
+            `;
+            return box;
+        }
+
+        function createControlBox(index, displayName, moduleId, regKey) {
+            const box = document.createElement('div');
+            box.className = 'box';
+            box.dataset.moduleId = moduleId;
+            box.dataset.regKey = regKey;
+            box.dataset.type = 'control';
+            box.innerHTML = `
+                <h2><span id="nc-${index}">${displayName}</span></h2>
+                <div class="control-row">
+                    <label class="switch">
+                        <input type="checkbox" id="Switch-${index}" data-module-id="${moduleId}" data-reg="${regKey}">
+                        <span class="slider"></span>
+                    </label>
+                    <span class="control-status" id="sc-${index}">-</span>
+                </div>
+            `;
+            return box;
+        }
+
+        function renderBoxes() {
+            BOX_CONFIG.forEach((row, idx) => {
+                const [sectionName, type, displayName, moduleId, regKey] = row;
+                const container = getSectionContainer(sectionName);
+                if (!container) return;
+
+                const box = type === 'state'
+                    ? createStateBox(idx, displayName, moduleId, regKey)
+                    : createControlBox(idx, displayName, moduleId, regKey);
+                container.appendChild(box);
+            });
+
+            initSubcategoryCollapse();
+
+            document.querySelectorAll('[data-type="control"] input[type="checkbox"]').forEach(cb => {
+                cb.addEventListener('change', async function () {
+                    const moduleId = parseInt(this.dataset.moduleId);
+                    const reg = this.dataset.reg;
+                    const value = this.checked ? 1 : 0;
+                    try {
+                        const res = await apiFetch(`${API_BASE}/control-registers/${moduleId}/${reg}`, {
+                            method: 'PUT',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ value })
+                        });
+                        if (!res.ok) throw new Error('更新失败');
+                        fetchAndFillControls();
+                    } catch (e) {
+                        console.error('控制更新失败:', e);
+                        this.checked = !this.checked;
+                    }
+                });
+            });
+        }
+
+        const MAX_VISIBLE_BOXES = 4;
+
+        function initSubcategoryCollapse() {
+            document.querySelectorAll('[data-section="状态数据"] > section[data-section]').forEach(subSection => {
+                const container = subSection.querySelector('.container');
+                const titleEl = subSection.querySelector('h1');
+                if (!container || !titleEl) return;
+
+                const boxes = Array.from(container.querySelectorAll('.box'));
+                if (boxes.length <= MAX_VISIBLE_BOXES) return;
+
+                subSection.classList.add('subcategory-collapsible');
+                subSection.dataset.expanded = 'false';
+                boxes.forEach((box, i) => {
+                    if (i >= MAX_VISIBLE_BOXES) box.classList.add('box--folded');
+                });
+
+                titleEl.classList.add('subcategory-title--clickable');
+                titleEl.addEventListener('click', () => {
+                    const wasExpanded = subSection.dataset.expanded === 'true';
+                    const nowExpanded = !wasExpanded;
+                    subSection.dataset.expanded = nowExpanded ? 'true' : 'false';
+                    boxes.forEach((box, i) => {
+                        if (i >= MAX_VISIBLE_BOXES) {
+                            box.classList.toggle('box--folded', !nowExpanded);
+                        }
+                    });
+                });
+            });
+        }
+
+        function getRegValue(modules, moduleId, regKey) {
+            const m = modules.find(x => x.module_id === moduleId);
+            return m && m.registers && m.registers[regKey] != null ? String(m.registers[regKey]) : '-';
+        }
+
+        function formatRecordedAt(isoStr) {
+            if (!isoStr) return '--';
+            const d = new Date(isoStr);
+            if (isNaN(d.getTime())) return '--';
+            const y = d.getFullYear();
+            const m = String(d.getMonth() + 1).padStart(2, '0');
+            const day = String(d.getDate()).padStart(2, '0');
+            const h = String(d.getHours()).padStart(2, '0');
+            const min = String(d.getMinutes()).padStart(2, '0');
+            const sec = String(d.getSeconds()).padStart(2, '0');
+            return y + '/' + m + '/' + day + ' ' + h + ':' + min + ':' + sec;
+        }
+
+        function formatStateValue(rawValue, decimalPlaces) {
+            if (rawValue === '-') return '-';
+            const n = parseInt(rawValue, 10);
+            if (isNaN(n)) return '-';
+            const dp = decimalPlaces ?? 0;
+            if (dp === 0) return String(n);
+            const divisor = Math.pow(10, dp);
+            return (n / divisor).toFixed(dp);
+        }
+
+        function getControlValue(ctrlList, moduleId, regKey) {
+            const m = ctrlList.find(x => x.module_id === moduleId);
+            return m && m[regKey] != null ? String(m[regKey]) : '-';
+        }
+
+        function getFormattedNumber(rawValue, decimalPlaces) {
+            if (rawValue === '-') return null;
+            const n = parseInt(rawValue, 10);
+            if (isNaN(n)) return null;
+            const dp = decimalPlaces ?? 0;
+            return n / Math.pow(10, dp);
+        }
+
+        function evaluateAlertRules(modules) {
+            const alerts = [];
+            ALERT_RULES.forEach(rule => {
+                const row = BOX_CONFIG[rule.configIdx];
+                if (!row || row[1] !== 'state') return;
+                const { moduleId, regKey } = parseBoxRow(row);
+                const rawVal = getRegValue(modules, moduleId, regKey);
+                // const num = getFormattedNumber(rawVal, decimalPlaces);
+                if (rawVal === null) return;
+
+                let hit = false;
+                if (rule.lt != null && rawVal < rule.lt) hit = true;
+                if (rule.gt != null && rawVal > rule.gt) hit = true;
+                if (rule.eq != null && rawVal === rule.eq) hit = true;
+                if (rule.lte != null && rawVal <= rule.lte) hit = true;
+                if (rule.gte != null && rawVal >= rule.gte) hit = true;
+
+                if (hit) alerts.push(rule.msg ?? row[2] + ' 异常');
+            });
+            updateAlertText(alerts.length ? alerts.join('；') : '');
+        }
+
+        async function fetchAndFillSnapshots() {
+            try {
+                const res = await apiFetch(API_BASE + REG_URL);
+                if (!res.ok) throw new Error('请求失败');
+                const data = await res.json();
+                const modules = data.modules || [];
+
+                const recordedAtEl = document.getElementById('recorded-at');
+                if (recordedAtEl) recordedAtEl.textContent = formatRecordedAt(data.recorded_at);
+
+                BOX_CONFIG.forEach((row, idx) => {
+                    if (row[1] !== 'state') return;
+                    const { moduleId, regKey, decimalPlaces } = parseBoxRow(row);
+                    const rawVal = getRegValue(modules, moduleId, regKey);
+                    const el = document.getElementById(`ss-${idx}`);
+                    if (el) el.textContent = formatStateValue(rawVal, decimalPlaces);
+                });
+                evaluateAlertRules(modules);
+            } catch (e) {
+                console.error('获取 register-snapshots 失败:', e);
+                const recordedAtEl = document.getElementById('recorded-at');
+                if (recordedAtEl) recordedAtEl.textContent = '--';
+                BOX_CONFIG.forEach((row, idx) => {
+                    if (row[1] === 'state') {
+                        const el = document.getElementById(`ss-${idx}`);
+                        if (el) el.textContent = '-';
+                    }
+                });
+                updateAlertText('');
+            }
+        }
+
+        async function fetchAndFillControls() {
+            try {
+                const res = await apiFetch(API_BASE + CTRL_URL);
+                if (!res.ok) throw new Error('请求失败');
+                const ctrlList = await res.json();
+
+                BOX_CONFIG.forEach((row, idx) => {
+                    if (row[1] !== 'control') return;
+                    const { moduleId, regKey } = parseBoxRow(row);
+                    const val = getControlValue(ctrlList, moduleId, regKey);
+                    const el = document.getElementById(`sc-${idx}`);
+                    if (el) el.textContent = val === '1' ? '开' : val === '-' ? '-' : '关';
+                    const cb = document.getElementById(`Switch-${idx}`);
+                    if (cb) cb.checked = val === '1';
+                });
+            } catch (e) {
+                console.error('获取 control-registers 失败:', e);
+                BOX_CONFIG.forEach((row, idx) => {
+                    if (row[1] === 'control') {
+                        const el = document.getElementById(`sc-${idx}`);
+                        if (el) el.textContent = '-';
+                    }
+                });
+            }
+        }
+
+        function fetchAll() {
+            fetchAndFillSnapshots();
+            fetchAndFillControls();
+        }
+
+        function updateAlertText(text) {
+            const el = document.getElementById('alert-text');
+            if (el) el.textContent = text ?? '';
+        }
+
+        (async function init() {
+            if (!(await ensureLoggedIn())) return;
+            renderBoxes();
+            fetchAll();
+            setInterval(fetchAll, 30000);
+            var btn = document.getElementById('btn-logout');
+            if (btn) {
+                btn.addEventListener('click', async function () {
+                    try {
+                        await fetch(API_BASE + '/auth/logout', { method: 'POST', credentials: 'include' });
+                    } catch (e) {}
+                    window.location.href = 'login';
+                });
+            }
+        })();
+    </script>
+
+</body>
+</html>

@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>数据导出 · 月报</title>
+    <link rel="icon" href="favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="style_2.css">
+    <style>
+        .export-panel {
+            max-width: 1200px;
+            margin: 0 auto 40px;
+            background: rgba(255, 255, 255, 0.95);
+            border-radius: 14px;
+            padding: 24px 28px;
+            box-shadow: 0 4px 16px rgba(0, 0, 0, 0.1);
+            border: 1px solid rgba(255, 255, 255, 0.3);
+        }
+        .export-panel h2 {
+            font-size: 20px;
+            color: #1d1d1f;
+            margin-bottom: 16px;
+            padding-bottom: 8px;
+            border-bottom: 2px solid rgba(0, 122, 255, 0.3);
+        }
+        .export-row {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 16px 24px;
+            margin-bottom: 20px;
+        }
+        .export-row label {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            font-size: 14px;
+            color: rgba(29, 29, 31, 0.85);
+        }
+        .export-row input[type="datetime-local"] {
+            padding: 10px 12px;
+            font-size: 15px;
+            border-radius: 10px;
+            border: 1px solid rgba(0, 0, 0, 0.15);
+            min-width: 240px;
+        }
+        .export-hint {
+            font-size: 13px;
+            color: rgba(29, 29, 31, 0.65);
+            line-height: 1.5;
+            margin-bottom: 16px;
+        }
+        .export-actions {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 12px;
+            align-items: center;
+        }
+        .btn-export {
+            display: inline-block;
+            padding: 14px 28px;
+            font-size: 17px;
+            font-weight: 600;
+            color: #fff;
+            text-decoration: none;
+            background: rgba(0, 122, 255, 0.95);
+            border: none;
+            border-radius: 14px;
+            cursor: pointer;
+            box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+        }
+        .btn-export:hover {
+            background: #0066dd;
+        }
+        .monthly-split {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 20px 32px;
+            align-items: flex-start;
+        }
+        .monthly-col {
+            flex: 1;
+            min-width: 220px;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+        .monthly-col h3 {
+            margin: 0;
+            font-size: 15px;
+            font-weight: 600;
+            color: rgba(29, 29, 31, 0.75);
+        }
+        .monthly-col .btn-export {
+            align-self: flex-start;
+        }
+        .monthly-file-row {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 10px;
+        }
+        .monthly-file-row input[type="file"] {
+            font-size: 14px;
+            max-width: 100%;
+        }
+    </style>
+</head>
+<body>
+    <header class="page-header-toolbar">
+        <div class="page-header-spacer" aria-hidden="true"></div>
+        <div class="page-header-brand">
+            <h1 class="page-title">月度报告数据管理</h1>
+            <p class="page-subtitle">查看和上传月度检测报告、数据导出</p>
+        </div>
+        <div class="page-header-actions">
+            <button type="button" id="btn-logout" class="btn-logout">退出登录</button>
+        </div>
+    </header>
+
+    <section class="export-panel">
+        <h2>月度报告</h2>
+        <p class="export-hint">
+            选择年月后，在浏览器中<strong>查看</strong>该月月度检测报告 PDF，或<strong>上传</strong> PDF 并保存到服务器（同一年月再次上传会覆盖）。
+        </p>
+        <div class="export-row">
+            <label>选择年月
+                <input type="month" id="report-month">
+            </label>
+        </div>
+        <div class="monthly-split">
+            <div class="monthly-col">
+                <h3>查看月度报告</h3>
+                <button type="button" class="btn-export" id="btn-view-monthly-pdf">打开月度报告 PDF</button>
+            </div>
+            <div class="monthly-col">
+                <h3>上传月度报告</h3>
+                <div class="monthly-file-row">
+                    <input type="file" id="monthly-pdf-file" accept="application/pdf,.pdf">
+                    <button type="button" class="btn-export" id="btn-upload-monthly-pdf">上传月报 PDF</button>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <section class="export-panel">
+        <h2>导出历史状态数据</h2>
+        <p class="export-hint">
+            选择时间范围后点击<strong>下载文件</strong>按钮，下载历史状态数据到本地。
+        </p>
+        <div class="export-row">
+            <label>开始时间
+                <input type="datetime-local" id="export-start" step="60">
+            </label>
+            <label>结束时间
+                <input type="datetime-local" id="export-end" step="60">
+            </label>
+        </div>
+        <div class="export-actions">
+            <button type="button" class="btn-export" id="btn-download">下载文件</button>
+        </div>
+    </section>
+
+    <footer class="page-footer">
+        <a class="page-footer-link" href="./">返回首页</a>
+    </footer>
+
+    <script>
+        const API_BASE = 'api';
+
+        async function ensureLoggedIn() {
+            try {
+                const res = await fetch(API_BASE + '/auth/me', { credentials: 'include' });
+                if (!res.ok) {
+                    window.location.href = 'login?next=' + encodeURIComponent(location.pathname + location.search);
+                    return false;
+                }
+                return true;
+            } catch (e) {
+                window.location.href = 'login?next=' + encodeURIComponent(location.pathname + location.search);
+                return false;
+            }
+        }
+
+        function pad2(n) {
+            return String(n).padStart(2, '0');
+        }
+
+        function toLocalDatetimeValue(d) {
+            return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate())
+                + 'T' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+        }
+
+        (async function boot() {
+            if (!(await ensureLoggedIn())) return;
+
+            (function initDefaults() {
+                const end = new Date();
+                const start = new Date(end.getTime() - 7 * 24 * 60 * 60 * 1000);
+                document.getElementById('export-end').value = toLocalDatetimeValue(end);
+                document.getElementById('export-start').value = toLocalDatetimeValue(start);
+                const rm = document.getElementById('report-month');
+                if (rm) {
+                    rm.value = end.getFullYear() + '-' + pad2(end.getMonth() + 1);
+                }
+            })();
+
+            function getSelectedYearMonth() {
+                const el = document.getElementById('report-month');
+                const v = el && el.value;
+                if (!v) {
+                    alert('请选择年月');
+                    return null;
+                }
+                const parts = v.split('-');
+                const y = parseInt(parts[0], 10);
+                const m = parseInt(parts[1], 10);
+                if (isNaN(y) || isNaN(m)) {
+                    alert('年月无效');
+                    return null;
+                }
+                return { y: y, m: m };
+            }
+
+            document.getElementById('btn-view-monthly-pdf').addEventListener('click', function () {
+                const ym = getSelectedYearMonth();
+                if (!ym) return;
+                const url = API_BASE + '/monthly-reports/' + ym.y + '/' + ym.m;
+                window.open(url, '_blank', 'noopener,noreferrer');
+            });
+
+            document.getElementById('btn-upload-monthly-pdf').addEventListener('click', async function () {
+                const ym = getSelectedYearMonth();
+                if (!ym) return;
+                const fin = document.getElementById('monthly-pdf-file');
+                if (!fin.files || !fin.files[0]) {
+                    alert('请选择 PDF 文件');
+                    return;
+                }
+                const fd = new FormData();
+                fd.append('file', fin.files[0]);
+                try {
+                    const res = await fetch(API_BASE + '/monthly-reports/' + ym.y + '/' + ym.m, {
+                        method: 'POST',
+                        body: fd,
+                        credentials: 'include',
+                    });
+                    if (res.status === 401) {
+                        window.location.href = 'login?next=' + encodeURIComponent(location.pathname + location.search);
+                        return;
+                    }
+                    const data = await res.json().catch(function () { return {}; });
+                    if (!res.ok) {
+                        var msg = (data && data.detail) ? data.detail : ('上传失败 HTTP ' + res.status);
+                        if (typeof msg !== 'string') msg = JSON.stringify(msg);
+                        alert(msg);
+                        return;
+                    }
+                    alert('上传成功');
+                } catch (e) {
+                    alert('请求失败：' + (e && e.message ? e.message : String(e)));
+                }
+            });
+
+            document.getElementById('btn-download').addEventListener('click', function () {
+                const startEl = document.getElementById('export-start');
+                const endEl = document.getElementById('export-end');
+                if (!startEl.value || !endEl.value) {
+                    alert('请选择开始与结束时间');
+                    return;
+                }
+                const start = new Date(startEl.value);
+                const end = new Date(endEl.value);
+                if (isNaN(start.getTime()) || isNaN(end.getTime())) {
+                    alert('时间格式无效');
+                    return;
+                }
+                if (end < start) {
+                    alert('结束时间不能早于开始时间');
+                    return;
+                }
+                const q = 'start=' + encodeURIComponent(start.toISOString())
+                    + '&end=' + encodeURIComponent(end.toISOString());
+                window.location.href = API_BASE + '/register-snapshots/export.csv?' + q;
+            });
+
+            document.getElementById('btn-logout').addEventListener('click', async function () {
+                try {
+                    await fetch(API_BASE + '/auth/logout', { method: 'POST', credentials: 'include' });
+                } catch (e) {}
+                window.location.href = 'login';
+            });
+        })();
+    </script>
+</body>
+</html>

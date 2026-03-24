@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>登录 · 多迈笛康感控智慧系统</title>
+    <link rel="icon" href="favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="style_2.css">
+    <link rel="stylesheet" href="login.css">
+</head>
+<body>
+    <div class="login-card">
+        <h1 class="login-site-title">多迈笛康感控智慧系统</h1>
+
+        <form id="login-form" autocomplete="on">
+            <div class="login-field">
+                <label for="username">用户名</label>
+                <input id="username" name="username" type="text" autocomplete="username" value="user" required>
+            </div>
+            <div class="login-field">
+                <label for="password">密码</label>
+                <input id="password" name="password" type="password" autocomplete="current-password" required>
+            </div>
+            <p id="login-error" class="login-error"></p>
+            <button type="submit" class="btn-login">登录</button>
+        </form>
+
+        <div class="login-footer">
+            <a href="change-password">修改密码</a>
+        </div>
+    </div>
+    <script>
+        document.getElementById('login-form').addEventListener('submit', async function (e) {
+            e.preventDefault();
+            const username = document.getElementById('username').value.trim();
+            const password = document.getElementById('password').value;
+            const errEl = document.getElementById('login-error');
+            errEl.textContent = '';
+            try {
+                const res = await fetch('api/auth/login', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    credentials: 'include',
+                    body: JSON.stringify({ username: username, password: password }),
+                });
+                const data = await res.json().catch(function () { return {}; });
+                if (!res.ok) {
+                    var msg = data.detail;
+                    if (Array.isArray(msg)) msg = msg.map(function (x) { return x.msg || JSON.stringify(x); }).join('；');
+                    if (typeof msg !== 'string') msg = msg ? JSON.stringify(msg) : '登录失败';
+                    errEl.textContent = msg;
+                    return;
+                }
+                var next = new URLSearchParams(location.search).get('next');
+                if (next && next.indexOf('/') === 0) {
+                    location.href = next;
+                } else {
+                    location.href = './';
+                }
+            } catch (ex) {
+                errEl.textContent = ex && ex.message ? ex.message : '网络错误';
+            }
+        });
+    </script>
+</body>
+</html>
